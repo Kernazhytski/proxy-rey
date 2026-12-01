@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+  <Product Id="E0498894-0D47-4D56-8EF3-1143BA21C9DC" Name="ProxyRey" Language="1049" Codepage="1251" Version="1.0.0"
+           Manufacturer="ProxyRey" UpgradeCode="F6F17465-DC89-4428-8A62-3A067FDBBD93">
+    <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
+    <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия ProxyRey."
+                  Schedule="afterInstallInitialize"/>
+    <MediaTemplate EmbedCab="yes"/>
+    <Icon Id="ProxyReyIcon.exe" SourceFile="$(var.AppFiles)\ProxyRey.exe"/>
+    <Property Id="ARPPRODUCTICON" Value="ProxyReyIcon.exe"/>
+    <Property Id="AUTOSTART" Value="1" Secure="yes"/>
+    <Property Id="HAD_GUARD" Secure="yes">
+      <RegistrySearch Id="FindGuardService" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\ProxyReyGuard" Name="Type" Type="raw" Win64="yes"/>
+    </Property>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Ярлык ProxyRey добавлен в меню «Пуск»."/>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Открыть ProxyRey"/>
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1"/>
+    <Property Id="WixShellExecTarget" Value="[#ProxyReyExecutable]"/>
+    <CustomAction Id="LaunchProxyRey" BinaryKey="WixCA" DllEntry="WixShellExec"
+                  Impersonate="yes" Return="ignore"/>
+    <UIRef Id="ProxyReySetup"/>
+    <Directory Id="TARGETDIR" Name="SourceDir">
+      <Directory Id="ProgramMenuFolder"/>
+      <Directory Id="System64Folder">
+        <Directory Id="Drivers" Name="drivers">
+          <Component Id="GuardDriver" Guid="81C82084-1341-4816-A81E-CD7357462C29" Win64="yes">
+            <File Source="$(var.AppFiles)\ProxyReyGuard.sys" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+      <Directory Id="ProgramFiles64Folder">
+        <Directory Id="INSTALLFOLDER" Name="ProxyRey">
+          <Component Id="GuardControl" Guid="*" Win64="yes">
+            <File Source="$(var.AppFiles)\ProxyReyGuardCtl.dll" KeyPath="yes"/>
+          </Component>
+          <Component Id="GuardInf" Guid="*" Win64="yes">
+            <File Source="$(var.AppFiles)\ProxyReyGuard.inf" KeyPath="yes"/>
+          </Component>
+          <Component Id="Desktop" Guid="*" Win64="yes">
+            <File Id="ProxyReyExecutable" Source="$(var.AppFiles)\ProxyRey.exe" KeyPath="yes">
+              <Shortcut Id="StartProxyRey" Directory="ProgramMenuFolder" Name="ProxyRey"
+                        Advertise="yes" WorkingDirectory="INSTALLFOLDER" Icon="ProxyReyIcon.exe"/>
+            </File>
+          </Component>
+          <Component Id="Core" Guid="*" Win64="yes">
+            <File Source="$(var.AppFiles)\ProxyRey.Core.exe" KeyPath="yes"/>
+          </Component>
+          <Component Id="Wintun" Guid="*" Win64="yes">
+            <File Source="$(var.AppFiles)\wintun.dll" KeyPath="yes"/>
+          </Component>
+          <Component Id="Readme" Guid="*" Win64="yes">
+            <File Source="$(var.AppFiles)\README.md" KeyPath="yes"/>
+          </Component>
+          <Component Id="SingBoxLicense" Guid="*" Win64="yes">
+            <File Source="$(var.AppFiles)\sing-box-LICENSE.txt" KeyPath="yes"/>
+          </Component>
+          <Component Id="WintunLicense" Guid="*" Win64="yes">
+            <File Source="$(var.AppFiles)\Wintun-LICENSE.txt" KeyPath="yes"/>
+          </Component>
+          <Component Id="Notices" Guid="*" Win64="yes">
+            <File Source="$(var.AppFiles)\THIRD-PARTY-NOTICES.txt" KeyPath="yes"/>
+          </Component>
+        </Directory>
+      </Directory>
+    </Directory>
+    <Feature Id="ProxyRey" Title="ProxyRey" Level="1">
+      <ComponentRef Id="GuardDriver"/>
+      <ComponentRef Id="GuardControl"/>
+      <ComponentRef Id="GuardInf"/>
+      <ComponentRef Id="Desktop"/>
+      <ComponentRef Id="Core"/>
+      <ComponentRef Id="Wintun"/>
+      <ComponentRef Id="Readme"/>
+      <ComponentRef Id="SingBoxLicense"/>
+      <ComponentRef Id="WintunLicense"/>
+      <ComponentRef Id="Notices"/>
+    </Feature>
+    <CustomAction Id="SetRegisterStartup" Property="RegisterStartup"
+                  Value="&quot;[INSTALLFOLDER]ProxyRey.exe&quot; --register-autostart &quot;[UserSID]&quot;"/>
+    <CustomAction Id="RegisterStartup" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+                  Execute="commit" Impersonate="no" Return="ignore"/>
+    <CustomAction Id="SetUnregisterStartup" Property="UnregisterStartup"
+                  Value="&quot;[INSTALLFOLDER]ProxyRey.exe&quot; --unregister-autostart"/>
+    <CustomAction Id="UnregisterStartup" BinaryKey="WixCA" DllEntry="WixQuietExec64"
+                  Execute="deferred" Impersonate="no" Return="ignore"/>
+    <CustomAction Id="InstallGuard" FileKey="ProxyReyExecutable" ExeCommand="--install-guard" Execute="deferred" Impersonate="no" Return="check"/>
+    <CustomAction Id="UndoGuard" FileKey="ProxyReyExecutable" ExeCommand="--remove-guard" Execute="rollback" Impersonate="no" Return="check"/>
+    <CustomAction Id="RemoveGuard" FileKey="ProxyReyExecutable" ExeCommand="--remove-guard" Execute="deferred" Impersonate="no" Return="check"/>
+    <InstallExecuteSequence>
+      <Custom Action="UndoGuard" After="InstallFiles">NOT Installed AND NOT HAD_GUARD</Custom>
+      <Custom Action="InstallGuard" After="UndoGuard">NOT REMOVE</Custom>
+      <Custom Action="RemoveGuard" Before="RemoveFiles">REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="SetRegisterStartup" After="RegisterProduct">NOT Installed AND NOT WIX_UPGRADE_DETECTED AND AUTOSTART = "1" AND UserSID</Custom>
+      <Custom Action="RegisterStartup" After="SetRegisterStartup">NOT Installed AND NOT WIX_UPGRADE_DETECTED AND AUTOSTART = "1" AND UserSID</Custom>
+      <Custom Action="SetUnregisterStartup" Before="UnregisterStartup">REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+      <Custom Action="UnregisterStartup" Before="RemoveFiles">REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
+    </InstallExecuteSequence>
+  </Product>
+  <Fragment>
+    <UI Id="ProxyReySetup">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Segoe UI" Size="9"/>
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Segoe UI" Size="12"/>
+      <TextStyle Id="WixUI_Font_Title" FaceName="Segoe UI" Size="9" Bold="yes"/>
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal"/>
+      <Property Id="WixUI_Mode" Value="Minimal"/>
+      <Property Id="ARPNOMODIFY" Value="1"/>
+
+      <DialogRef Id="PrepareDlg"/>
+      <DialogRef Id="ProgressDlg"/>
+      <DialogRef Id="ResumeDlg"/>
+      <DialogRef Id="ErrorDlg"/>
+      <DialogRef Id="FatalError"/>
+      <DialogRef Id="UserExit"/>
+      <DialogRef Id="FilesInUse"/>
+      <DialogRef Id="MsiRMFilesInUse"/>
+
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" Order="1">NOT Installed</Publish>
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg" Order="2">Installed</Publish>
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg">1</Publish>
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg">1</Publish>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="DoAction" Value="LaunchProxyRey" Order="1">WIXUI_EXITDIALOGOPTIONALCHECKBOX = 1 AND NOT Installed</Publish>
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999">1</Publish>
+
+      <InstallUISequence>
+        <Show Dialog="WelcomeDlg" Before="ProgressDlg">NOT Installed</Show>
+      </InstallUISequence>
+    </UI>
+    <UIRef Id="WixUI_Common"/>
+  </Fragment>
+</Wix>

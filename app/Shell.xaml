@@ -1,0 +1,60 @@
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="ProxyRey" Width="1100" Height="750" MinWidth="860" MinHeight="565"
+        WindowStartupLocation="CenterScreen">
+  <Grid>
+    <Grid.ColumnDefinitions><ColumnDefinition Width="218"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+    <Border Grid.Column="0" Background="{StaticResource Rail}" BorderBrush="{StaticResource BorderColor}" BorderThickness="0,0,1,0">
+      <DockPanel Margin="18,24,18,18" LastChildFill="False">
+        <StackPanel DockPanel.Dock="Top">
+          <StackPanel Orientation="Horizontal" Margin="3,0,0,31">
+            <Border Width="38" Height="38" CornerRadius="10" Background="{StaticResource Accent}">
+              <TextBlock Text="↗" Foreground="#192C20" FontWeight="Bold" FontSize="26" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-4,0,0"/>
+            </Border>
+            <TextBlock Text="ProxyRey" FontSize="23" FontWeight="SemiBold" Margin="10,0,0,1" VerticalAlignment="Center"/>
+          </StackPanel>
+          <Button x:Name="RulesNav" Content="Правила" Style="{StaticResource NavActive}"/>
+          <Button x:Name="ServersNav" Content="Серверы" Style="{StaticResource Nav}"/>
+        </StackPanel>
+        <StackPanel DockPanel.Dock="Bottom">
+          <Button x:Name="Preferences" Content="Параметры" Style="{StaticResource Nav}"/>
+          <Button x:Name="Diagnostics" Content="Диагностика" Style="{StaticResource Nav}"/>
+          <TextBlock Style="{StaticResource MutedText}" Text="Windows · 1.0.0" FontSize="12" Margin="13,7,0,0"/>
+        </StackPanel>
+      </DockPanel>
+    </Border>
+    <Grid Grid.Column="1" Margin="30,25,30,22">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="*"/>
+      </Grid.RowDefinitions>
+      <Border Grid.Row="0" Style="{StaticResource Card}" Padding="18,13" Margin="0,0,0,24">
+        <Border.Background>
+          <LinearGradientBrush StartPoint="0,0" EndPoint="1,0"><GradientStop Color="#1C3440" Offset="0"/><GradientStop Color="#192631" Offset="1"/></LinearGradientBrush>
+        </Border.Background>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <Ellipse x:Name="StatusDot" Width="10" Height="10" Fill="#8197AD" Margin="1,5,12,0" VerticalAlignment="Top"/>
+          <StackPanel Grid.Column="1" Margin="0,0,14,0">
+            <TextBlock x:Name="StatusTitle" Text="Туннель выключен" FontSize="15" FontWeight="SemiBold"/>
+            <TextBlock x:Name="StatusDetail" Text="Добавьте сервер и выберите приложение." Style="{StaticResource MutedText}" FontSize="13" Margin="0,3,0,0"/>
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+            <Button x:Name="ApplyButton" Content="Применить" Style="{StaticResource Primary}" Margin="0,0,8,0" Visibility="Collapsed"/>
+            <Button x:Name="ConnectButton" Content="Подключить" Style="{StaticResource Primary}" MinWidth="123"/>
+          </StackPanel>
+        </Grid>
+      </Border>
+      <Grid Grid.Row="1" Margin="0,0,0,19">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+        <StackPanel>
+          <TextBlock x:Name="PageTitle" Text="Правила приложений" Style="{StaticResource Title}"/>
+          <TextBlock x:Name="PageDetail" Text="Задайте маршрут для приложений и всех остальных программ." Style="{StaticResource MutedText}" Margin="0,4,0,0"/>
+        </StackPanel>
+        <Button Grid.Column="1" x:Name="AddButton" Content="+ Добавить приложение" VerticalAlignment="Center" Margin="10,0,0,0"/>
+      </Grid>
+      <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="ContentRows"/>
+      </ScrollViewer>
+    </Grid>
+  </Grid>
+</Window>
