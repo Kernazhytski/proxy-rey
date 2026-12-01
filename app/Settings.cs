@@ -52,7 +52,6 @@ namespace ProxyRey
         public string DefaultProxy { get; set; }
         public string TestProxy { get; set; }
         public bool ResumeTunnel { get; set; }
-        public bool KillSwitch { get; set; }
 
         public Settings()
         {

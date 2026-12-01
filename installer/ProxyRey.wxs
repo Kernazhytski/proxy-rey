@@ -9,9 +9,6 @@
     <Icon Id="ProxyReyIcon.exe" SourceFile="$(var.AppFiles)\ProxyRey.exe"/>
     <Property Id="ARPPRODUCTICON" Value="ProxyReyIcon.exe"/>
     <Property Id="AUTOSTART" Value="1" Secure="yes"/>
-    <Property Id="HAD_GUARD" Secure="yes">
-      <RegistrySearch Id="FindGuardService" Root="HKLM" Key="SYSTEM\CurrentControlSet\Services\ProxyReyGuard" Name="Type" Type="raw" Win64="yes"/>
-    </Property>
     <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT" Value="Ярлык ProxyRey добавлен в меню «Пуск»."/>
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Открыть ProxyRey"/>
     <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOX" Value="1"/>
@@ -21,21 +18,8 @@
     <UIRef Id="ProxyReySetup"/>
     <Directory Id="TARGETDIR" Name="SourceDir">
       <Directory Id="ProgramMenuFolder"/>
-      <Directory Id="System64Folder">
-        <Directory Id="Drivers" Name="drivers">
-          <Component Id="GuardDriver" Guid="81C82084-1341-4816-A81E-CD7357462C29" Win64="yes">
-            <File Source="$(var.AppFiles)\ProxyReyGuard.sys" KeyPath="yes"/>
-          </Component>
-        </Directory>
-      </Directory>
       <Directory Id="ProgramFiles64Folder">
         <Directory Id="INSTALLFOLDER" Name="ProxyRey">
-          <Component Id="GuardControl" Guid="*" Win64="yes">
-            <File Source="$(var.AppFiles)\ProxyReyGuardCtl.dll" KeyPath="yes"/>
-          </Component>
-          <Component Id="GuardInf" Guid="*" Win64="yes">
-            <File Source="$(var.AppFiles)\ProxyReyGuard.inf" KeyPath="yes"/>
-          </Component>
           <Component Id="Desktop" Guid="*" Win64="yes">
             <File Id="ProxyReyExecutable" Source="$(var.AppFiles)\ProxyRey.exe" KeyPath="yes">
               <Shortcut Id="StartProxyRey" Directory="ProgramMenuFolder" Name="ProxyRey"
@@ -64,9 +48,6 @@
       </Directory>
     </Directory>
     <Feature Id="ProxyRey" Title="ProxyRey" Level="1">
-      <ComponentRef Id="GuardDriver"/>
-      <ComponentRef Id="GuardControl"/>
-      <ComponentRef Id="GuardInf"/>
       <ComponentRef Id="Desktop"/>
       <ComponentRef Id="Core"/>
       <ComponentRef Id="Wintun"/>
@@ -83,13 +64,7 @@
                   Value="&quot;[INSTALLFOLDER]ProxyRey.exe&quot; --unregister-autostart"/>
     <CustomAction Id="UnregisterStartup" BinaryKey="WixCA" DllEntry="WixQuietExec64"
                   Execute="deferred" Impersonate="no" Return="ignore"/>
-    <CustomAction Id="InstallGuard" FileKey="ProxyReyExecutable" ExeCommand="--install-guard" Execute="deferred" Impersonate="no" Return="check"/>
-    <CustomAction Id="UndoGuard" FileKey="ProxyReyExecutable" ExeCommand="--remove-guard" Execute="rollback" Impersonate="no" Return="check"/>
-    <CustomAction Id="RemoveGuard" FileKey="ProxyReyExecutable" ExeCommand="--remove-guard" Execute="deferred" Impersonate="no" Return="check"/>
     <InstallExecuteSequence>
-      <Custom Action="UndoGuard" After="InstallFiles">NOT Installed AND NOT HAD_GUARD</Custom>
-      <Custom Action="InstallGuard" After="UndoGuard">NOT REMOVE</Custom>
-      <Custom Action="RemoveGuard" Before="RemoveFiles">REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>
       <Custom Action="SetRegisterStartup" After="RegisterProduct">NOT Installed AND NOT WIX_UPGRADE_DETECTED AND AUTOSTART = "1" AND UserSID</Custom>
       <Custom Action="RegisterStartup" After="SetRegisterStartup">NOT Installed AND NOT WIX_UPGRADE_DETECTED AND AUTOSTART = "1" AND UserSID</Custom>
       <Custom Action="SetUnregisterStartup" Before="UnregisterStartup">REMOVE = "ALL" AND NOT UPGRADINGPRODUCTCODE</Custom>

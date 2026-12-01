@@ -23,11 +23,6 @@ namespace ProxyRey
         [STAThread]
         private static int Main(string[] args)
         {
-            if (args.Length == 1 && (args[0] == "--install-guard" || args[0] == "--remove-guard"))
-            {
-                try { return KillSwitch.InstallDriver(args[0] == "--install-guard"); }
-                catch { return 1; }
-            }
             if (args.Length != 0 && (args[0] == "--register-autostart" || args[0] == "--unregister-autostart"))
             {
                 try
@@ -360,7 +355,7 @@ namespace ProxyRey
             try
             {
                 var response = await CoreClient.RequestAsync("test", "tested",
-                    new Settings { Profiles = new List<Profile> { profile }, TestProxy = profile.ID, KillSwitch = settings.KillSwitch });
+                    new Settings { Profiles = new List<Profile> { profile }, TestProxy = profile.ID });
                 if (settings.FindProfile(profile.ID) == profile)
                     lastProbe[profile.ID] = "Доступен · " + response["Milliseconds"] + " мс · IP " + response["IP"];
             }
@@ -376,31 +371,12 @@ namespace ProxyRey
             finally { probing.Remove(profile.ID); if (Window.IsVisible) Refresh(); }
         }
 
-        private async void Commit(Action mutation, bool rebuild = true, bool changeGuard = false)
+        private void Commit(Action mutation, bool rebuild = true)
         {
-            bool guarded = settings.KillSwitch || changeGuard;
-            if (guarded && (busy || restore != null || quitting))
-            {
-                ShowError("Дождитесь завершения подключения, затем измените правило.");
-                Refresh();
-                return;
-            }
             var before = new JavaScriptSerializer().Deserialize<Settings>(SettingsStore.Serialize(settings));
-            bool reconnect = guarded && core != null;
-            bool applied = false;
             try
             {
-                if (reconnect)
-                {
-                    await StopAsync();
-                    if (quitting || fault != null) return;
-                }
                 mutation();
-                if (guarded)
-                {
-                    KillSwitch.Apply(settings);
-                    applied = true;
-                }
                 SettingsStore.Save(settings);
                 revision++;
                 if (core != null || busy) pendingChanges = true;
@@ -409,18 +385,11 @@ namespace ProxyRey
             catch (Exception error)
             {
                 settings = before;
-                string message = error.Message;
-                if (applied)
-                {
-                    try { KillSwitch.Apply(before); }
-                    catch (Exception rollback) { message += Environment.NewLine + rollback.Message; reconnect = false; }
-                }
-                ShowError("Не удалось сохранить настройки. " + message);
+                ShowError("Не удалось сохранить настройки. " + error.Message);
                 rebuild = true;
             }
             if (rebuild) Refresh();
             else RefreshStatus();
-            if (reconnect && !quitting) await ConnectAsync(false);
         }
 
         private string ConfigurationIssue()
@@ -511,11 +480,7 @@ namespace ProxyRey
             {
                 Exception failure = null;
                 Dictionary<string, object> ready = null;
-                try
-                {
-                    if (settings.KillSwitch) KillSwitch.Apply(settings);
-                    ready = await client.StartAsync(settings, true, 25000);
-                }
+                try { ready = await client.StartAsync(settings, true, 25000); }
                 catch (Exception error) { failure = error; }
                 if (failure == null)
                 {
@@ -684,22 +649,7 @@ namespace ProxyRey
                     feedback.Text = "Не удалось изменить автозапуск. " + error.Message;
                 }
             };
-            var guard = new CheckBox {
-                Content = "Блокировать прямой выход при остановке туннеля",
-                Margin = new Thickness(0, 20, 0, 0), IsChecked = settings.KillSwitch,
-                IsEnabled = KillSwitch.Available && !busy && restore == null
-            };
-            panel.Children.Add(guard);
-            panel.Children.Add(UI.Hint(KillSwitch.Available
-                ? "Правила «Через прокси» и «Блокировать» действуют и без туннеля. Флажок дочерних процессов берётся из правила приложения."
-                : "Для этой функции нужна версия с подписанным драйвером защиты."));
-            var preferences = UI.Dialog(Window, "Параметры", root, 535);
-            guard.Click += delegate {
-                bool enabled = guard.IsChecked == true;
-                preferences.Close();
-                Commit(delegate { settings.KillSwitch = enabled; }, true, true);
-            };
-            preferences.ShowDialog();
+            UI.Dialog(Window, "Параметры", root, 535).ShowDialog();
         }
 
         private void OnClosing(object sender, CancelEventArgs args)

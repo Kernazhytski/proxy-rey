@@ -24,7 +24,6 @@ type applicationRule struct {
 }
 
 type settings struct {
-	KillSwitch   bool
 	Profiles     []profile
 	Rules        []applicationRule
 	Default      policy

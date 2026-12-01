@@ -112,13 +112,6 @@ func run(mode string, input io.Reader, s settings) error {
 	if mode == "check" {
 		return send("checked", nil)
 	}
-	if s.KillSwitch {
-		release, err := openGuardLease(0)
-		if err != nil {
-			return err
-		}
-		defer release()
-	}
 	if err := instance.Start(); err != nil {
 		return fmt.Errorf("не удалось запустить движок: %w", err)
 	}
@@ -132,17 +125,6 @@ func run(mode string, input io.Reader, s settings) error {
 			return fmt.Errorf("проверочный HTTPS-запрос: %w", err)
 		}
 		return send("tested", object{"IP": address, "Milliseconds": elapsed.Milliseconds()})
-	}
-	if s.KillSwitch {
-		tunnel, err := net.InterfaceByName("ProxyRey")
-		if err != nil {
-			return err
-		}
-		release, err := openGuardLease(tunnel.Index)
-		if err != nil {
-			return err
-		}
-		defer release()
 	}
 	if err := send("ready", object{"IPv6": ipv6}); err != nil {
 		return err
