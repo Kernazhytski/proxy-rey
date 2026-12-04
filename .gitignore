@@ -8,6 +8,10 @@
 
 # Compiled files and release attachments
 *.msi
+*.deb
+*.rpm
+*.pkg.tar.zst
+__pycache__/
 *.msm
 *.msp
 *.cab

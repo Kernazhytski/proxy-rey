@@ -34,9 +34,8 @@ type settings struct {
 type object map[string]any
 
 const (
-	directTag    = "direct"
-	blockTag     = "block"
-	systemDNSTag = "windows-dns"
+	directTag = "direct"
+	blockTag  = "block"
 )
 
 func proxyTag(id string) string { return "proxy-" + id }
@@ -102,8 +101,8 @@ func (s settings) configuration(mode string, ipv6 bool) (object, map[string]appl
 	explicit := make(map[string]applicationRule, len(s.Rules))
 	for _, rule := range s.Rules {
 		path := normalizePath(rule.Path)
-		if !filepath.IsAbs(path) || !strings.EqualFold(filepath.Ext(path), ".exe") {
-			return nil, nil, errors.New("правило должно указывать на полный путь к .exe")
+		if !validRulePath(path) {
+			return nil, nil, errors.New(rulePathError)
 		}
 		if _, ok := explicit[path]; ok {
 			return nil, nil, errors.New("для приложения уже есть правило")
@@ -175,7 +174,7 @@ func (s settings) configuration(mode string, ipv6 bool) (object, map[string]appl
 		"address": addresses, "dns_address": dnsAddresses,
 		"auto_route": true, "strict_route": true, "stack": "gvisor", "mtu": 1500,
 	}}
-	// Windows may not be able to identify a socket. Applying Direct to that
+	// The OS may not be able to identify a socket. Applying Direct to that
 	// socket could silently bypass a rule. The searcher labels known defaults.
 	route["rules"] = append(rules, object{"action": "reject"})
 	explicit[""] = applicationRule{Policy: policy{Action: tag}}
@@ -191,19 +190,6 @@ func doh(tag, detour string) object {
 		server["detour"] = detour
 	}
 	return server
-}
-
-func normalizePath(path string) string {
-	path = strings.TrimSpace(path)
-	if path == "" {
-		return ""
-	}
-	if strings.HasPrefix(path, `\\?\UNC\`) {
-		path = `\\` + path[8:]
-	} else {
-		path = strings.TrimPrefix(path, `\\?\`)
-	}
-	return strings.ToLower(filepath.Clean(path))
 }
 
 func validHost(host string) bool {

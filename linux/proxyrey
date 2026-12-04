@@ -1,0 +1,542 @@
+#!/usr/bin/python3
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+import uuid
+
+import gi
+gi.require_version("Gtk", "3.0")
+from gi.repository import Gio, GLib, Gtk
+
+def indicator_backend():
+    try:
+        gi.require_version("AyatanaAppIndicator3", "0.1")
+        from gi.repository import AyatanaAppIndicator3
+        return AyatanaAppIndicator3
+    except (ImportError, ValueError):
+        try:
+            gi.require_version("AppIndicator3", "0.1")
+            from gi.repository import AppIndicator3
+            return AppIndicator3
+        except (ImportError, ValueError):
+            return None
+
+CORE = "/usr/lib/proxyrey/proxyrey-core"
+CONFIG = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+SETTINGS = CONFIG / "proxyrey" / "settings.json"
+AUTOSTART = CONFIG / "autostart" / "proxyrey.desktop"
+EMPTY = {"Profiles": [], "Rules": [], "Default": {"Action": "direct"},
+         "DefaultProxy": "", "Resume": False}
+DIRECT, BLOCK = "Напрямую", "Блокировать"
+
+
+def save_private(path, data):
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    fd, name = tempfile.mkstemp(dir=path.parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as out:
+            out.write(data)
+            out.flush()
+            os.fsync(out.fileno())
+        os.replace(name, path)
+    finally:
+        if os.path.exists(name):
+            os.unlink(name)
+
+
+def save(settings):
+    save_private(SETTINGS, json.dumps(settings, ensure_ascii=False, indent=2))
+
+
+def wire(settings):
+    return (json.dumps(settings, ensure_ascii=False) + "\n").encode()
+
+
+def inspect_profile(profile):
+    data = {"Profiles": [profile], "TestProxy": profile["ID"]}
+    ret = subprocess.run([CORE, "inspect"], input=wire(data), capture_output=True, timeout=15)
+    if ret.returncode:
+        raise ValueError(ret.stderr.decode(errors="replace").strip())
+    return json.loads(ret.stdout.decode().split("@proxyrey:profile ", 1)[1])
+
+
+def app_catalog():
+    known = {}
+    wrappers = {"env", "flatpak", "snap", "sh", "bash", "python", "python3", "wine"}
+    for app in Gio.AppInfo.get_all():
+        exe = app.get_executable()
+        if not app.should_show() or not exe or Path(exe).name in wrappers:
+            continue
+        path = shutil.which(exe)
+        if path:
+            path = os.path.realpath(path)
+            known[path] = (app.get_display_name(), path, app.get_id() or "")
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if entry.stat().st_uid != os.getuid():
+                continue
+            path = os.readlink(entry / "exe")
+            if path.startswith("/") and os.access(path, os.X_OK):
+                known.setdefault(path, (Path(path).name, path, ""))
+        except OSError:
+            pass
+    return sorted(known.values(), key=lambda row: (row[0].casefold(), row[1]))
+
+
+def scoped_launch(rule):
+    path = rule["Path"]
+    args = [path]
+    desktop = Gio.DesktopAppInfo.new(rule["Desktop"]) if rule.get("Desktop") else None
+    if desktop:
+        ok, cmd = GLib.shell_parse_argv(desktop.get_commandline())
+        if not ok or os.path.realpath(shutil.which(cmd[0]) or cmd[0]) != path:
+            raise ValueError("Команда запуска изменилась. Выберите приложение заново.")
+        args = [path] + [arg.replace("%%", "%") for arg in cmd[1:]
+                         if arg not in ("%f", "%F", "%u", "%U", "%i", "%c", "%k")]
+    key = hashlib.sha256(os.fsencode(path)).hexdigest()[:24]
+    unit = "proxyrey-" + key + "-" + uuid.uuid4().hex + ".scope"
+    cmd = ["/usr/bin/systemd-run", "--user", "--scope", "--quiet", "--unit=" + unit, "--"] + args
+    return subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.PIPE, start_new_session=True)
+
+
+def button(text, fn):
+    obj = Gtk.Button.new_with_label(text)
+    obj.connect("clicked", lambda *_: fn())
+    return obj
+
+
+def label(text):
+    obj = Gtk.Label(label=text, xalign=0)
+    obj.set_line_wrap(True)
+    return obj
+
+
+def combo(choices, current):
+    box = Gtk.ComboBoxText()
+    for key, name in choices:
+        box.append(key, name)
+    box.set_active_id(current)
+    if box.get_active() == -1:
+        box.set_active(0)
+    return box
+
+
+class Window(Gtk.ApplicationWindow):
+    def __init__(self, app):
+        super().__init__(application=app, title="ProxyRey")
+        self.set_default_size(710, 550)
+        self.set_icon_name("proxyrey")
+        self.proc = None
+        self.quitting = False
+        self.restore_error = ""
+        self.settings = copy.deepcopy(EMPTY)
+        try:
+            if SETTINGS.exists():
+                self.settings.update(json.loads(SETTINGS.read_text(encoding="utf-8")))
+        except (OSError, ValueError, TypeError) as err:
+            self.restore_error = "Не удалось прочитать настройки: " + str(err)
+        self.connect("delete-event", self.on_close)
+        main = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=16)
+        self.add(main)
+        bar = Gtk.Box(spacing=10)
+        self.status = label("Отключено")
+        self.toggle = button("Подключить", self.toggle_tunnel)
+        bar.pack_start(self.status, True, True, 0)
+        bar.pack_end(self.toggle, False, False, 0)
+        main.pack_start(bar, False, False, 0)
+        self.tabs = Gtk.Notebook()
+        main.pack_start(self.tabs, True, True, 0)
+        backend = indicator_backend()
+        self.tray = None
+        self.menu = self.tray_menu()
+        if backend:
+            self.indicator = backend.Indicator.new("proxyrey", "proxyrey", backend.IndicatorCategory.APPLICATION_STATUS)
+            self.indicator.set_menu(self.menu)
+            self.indicator.set_status(backend.IndicatorStatus.ACTIVE)
+        else:
+            self.tray = Gtk.StatusIcon.new_from_icon_name("proxyrey")
+            self.tray.set_tooltip_text("ProxyRey")
+            self.tray.connect("activate", lambda *_: self.present())
+            self.tray.connect("popup-menu", lambda *_: self.menu.popup_at_pointer(None))
+        self.render()
+
+    def message(self, text):
+        dialog = Gtk.MessageDialog(transient_for=self, modal=True, message_type=Gtk.MessageType.INFO,
+                                   buttons=Gtk.ButtonsType.OK, text=str(text)[:1200])
+        dialog.run()
+        dialog.destroy()
+
+    def commit(self, change):
+        updated = copy.deepcopy(self.settings)
+        change(updated)
+        try:
+            save(updated)
+        except OSError as err:
+            self.message(err)
+            return False
+        self.settings = updated
+        return True
+
+    def tray_menu(self):
+        menu = Gtk.Menu()
+        for title, action in [("Открыть ProxyRey", self.present), ("Выход", self.exit_app)]:
+            obj = Gtk.MenuItem.new_with_label(title)
+            obj.connect("activate", lambda _, fn=action: fn())
+            menu.append(obj)
+        menu.show_all()
+        return menu
+
+    def tray_visible(self):
+        if self.tray:
+            return self.tray.is_embedded()
+        return self.indicator.get_property("connected")
+
+    def on_close(self, *_):
+        if self.tray_visible() or self.proc:
+            self.hide()
+        else:
+            self.exit_app()
+        return True
+
+    def exit_app(self):
+        if self.proc:
+            self.quitting = True
+            self.stop()
+        else:
+            self.get_application().quit()
+
+    def choices(self):
+        return [("direct", DIRECT), ("block", BLOCK)] + [
+            ("p:" + p["ID"], p["Name"]) for p in self.settings["Profiles"]]
+
+    @staticmethod
+    def key(policy):
+        return ("p:" + policy["ProxyID"]) if policy["Action"] == "proxy" else policy["Action"]
+
+    @staticmethod
+    def policy(key):
+        return {"Action": "proxy", "ProxyID": key[2:]} if key.startswith("p:") else {"Action": key}
+
+    def page(self, title):
+        box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=9, margin=12)
+        self.tabs.append_page(box, label(title))
+        return box
+
+    def table(self, page, columns, rows):
+        store = Gtk.ListStore(*([str] * len(columns)))
+        for row in rows:
+            store.append(row)
+        view = Gtk.TreeView(model=store)
+        for i, title in enumerate(columns):
+            cell = Gtk.CellRendererText()
+            cell.set_property("ellipsize", 3)
+            col = Gtk.TreeViewColumn(title, cell, text=i)
+            col.set_resizable(True)
+            col.set_expand(i == 0)
+            view.append_column(col)
+        scroll = Gtk.ScrolledWindow()
+        scroll.add(view)
+        page.pack_start(scroll, True, True, 0)
+        return view
+
+    def selected(self, view):
+        model, it = view.get_selection().get_selected()
+        if it is None:
+            self.message("Сначала выберите строку.")
+            return None
+        return model.get_path(it).get_indices()[0]
+
+    def render(self, tab=None):
+        idx = self.tabs.get_current_page() if tab is None else tab
+        while self.tabs.get_n_pages():
+            self.tabs.remove_page(0)
+        rules = self.page("Правила")
+        rules.pack_start(label("Остальные приложения"), False, False, 0)
+        choices = self.choices()
+        default = combo(choices, self.key(self.settings["Default"]))
+        default.connect("changed", lambda obj: self.commit(
+            lambda cfg: cfg.update(Default=self.policy(obj.get_active_id()))))
+        rules.pack_start(default, False, False, 0)
+        names = dict(choices)
+        view = self.table(rules, ["Приложение", "Маршрут", "Дочерние"], [
+            (r.get("Name") or r["Path"], names.get(self.key(r["Policy"]), "—"),
+             "Да" if r["Children"] else "Нет") for r in self.settings["Rules"]])
+        actions = Gtk.Box(spacing=5)
+        for title, fn in [("Добавить", lambda: self.edit_rule(None)),
+                          ("Изменить", lambda: self.with_index(view, self.edit_rule)),
+                          ("Удалить", lambda: self.with_index(view, lambda i: self.remove("Rules", i)))]:
+            actions.add(button(title, fn))
+        rules.pack_start(actions, False, False, 0)
+        self.rule_launch = button("Запустить приложение", lambda: self.with_index(view, self.launch))
+        rules.pack_start(self.rule_launch, False, False, 0)
+        servers = self.page("Серверы")
+        sv = self.table(servers, ["Название", "Тип", "Адрес"], [
+            (p["Name"], p.get("Type", ""), p.get("Host", "")) for p in self.settings["Profiles"]])
+        row = Gtk.Box(spacing=5)
+        for title, fn in [("Добавить", lambda: self.edit_server(None)),
+                          ("Изменить", lambda: self.with_index(sv, self.edit_server)),
+                          ("Проверить", lambda: self.with_index(sv, self.test)),
+                          ("Удалить", lambda: self.with_index(sv, lambda i: self.remove("Profiles", i)))]:
+            row.add(button(title, fn))
+        servers.pack_start(row, False, False, 0)
+        prefs = self.page("Параметры")
+        startup = Gtk.CheckButton(label="Запускать при входе и восстанавливать подключение")
+        startup.set_active(AUTOSTART.is_file())
+        startup.connect("toggled", self.autostart)
+        prefs.add(startup)
+        prefs.add(label("Для запуска туннеля система может запросить пароль администратора."))
+        for widget in (default, actions, row):
+            widget.set_sensitive(self.proc is None)
+        self.tabs.show_all()
+        self.tabs.set_current_page(max(0, idx))
+
+    def with_index(self, view, action):
+        index = self.selected(view)
+        if index is not None:
+            action(index)
+
+    def autostart(self, box):
+        try:
+            if box.get_active():
+                save_private(AUTOSTART, "[Desktop Entry]\nType=Application\nName=ProxyRey\n"
+                             "Exec=/usr/bin/proxyrey --autostart\nIcon=proxyrey\nTerminal=false\n")
+            else:
+                AUTOSTART.unlink(missing_ok=True)
+        except OSError as err:
+            self.message(err)
+            self.render(2)
+
+    def dialog(self, title):
+        d = Gtk.Dialog(title=title, transient_for=self, modal=True)
+        d.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Сохранить", Gtk.ResponseType.OK)
+        d.set_default_size(520, -1)
+        fields = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6, margin=12)
+        d.get_content_area().add(fields)
+        return d, fields
+
+    def edit_server(self, index):
+        old = self.settings["Profiles"][index] if index is not None else {}
+        d, area = self.dialog("Прокси-сервер")
+        area.add(label("Название"))
+        name = Gtk.Entry(text=old.get("Name", ""))
+        area.add(name)
+        area.add(label("Ссылка сервера"))
+        link = Gtk.Entry(text=old.get("Link", ""), visibility=False)
+        link.set_placeholder_text("socks5://, http(s)://, vless://, trojan://, ss://")
+        area.add(link)
+        area.add(label("Или укажите параметры вручную"))
+        kind = combo([("socks5", "SOCKS5"), ("http", "HTTP"), ("https", "HTTPS")], old.get("Type", "socks5"))
+        area.add(kind)
+        inputs = {}
+        for key, title in [("Host", "Адрес"), ("Port", "Порт"), ("Username", "Логин"), ("Password", "Пароль")]:
+            field = Gtk.Entry(placeholder_text=title, text=str(old.get(key, "") or ""), visibility=key != "Password")
+            area.add(field)
+            inputs[key] = field
+        d.show_all()
+        while d.run() == Gtk.ResponseType.OK:
+            try:
+                p = {k: v.get_text() for k, v in inputs.items()}
+                p.update(ID=old.get("ID") or uuid.uuid4().hex, Type=kind.get_active_id(),
+                         Port=int(p["Port"] or 0) if not link.get_text().strip() else 0,
+                         Link=link.get_text().strip(), Name=name.get_text().strip())
+                result = inspect_profile(p)
+                p.update(Host=result["Host"], Port=result["Port"], Name=p["Name"] or result["Host"])
+                if p["Link"]:
+                    p.update(Type=result["Type"], Username="", Password="")
+                if self.commit(lambda cfg: self.put(cfg, "Profiles", index, p)):
+                    self.render(1)
+                    break
+            except (ValueError, OSError, subprocess.SubprocessError) as err:
+                self.message(err)
+        d.destroy()
+
+    @staticmethod
+    def put(cfg, group, index, item):
+        if index is None:
+            cfg[group].append(item)
+        else:
+            cfg[group][index] = item
+        if group == "Profiles" and not cfg["DefaultProxy"]:
+            cfg["DefaultProxy"] = item["ID"]
+
+    def edit_rule(self, index):
+        old = self.settings["Rules"][index] if index is not None else {}
+        d, area = self.dialog("Правило приложения")
+        catalog = app_catalog()
+        selected = old.get("Path", "")
+        if selected and all(r[1] != selected for r in catalog):
+            catalog.append((old.get("Name", selected), selected, old.get("Desktop", "")))
+        paths = {r[1]: r for r in catalog}
+        which = combo([(path, name + "  ·  " + path) for name, path, _ in catalog], selected)
+        area.add(label("Установленные и запущенные приложения"))
+        area.add(which)
+        def browse():
+            chooser = Gtk.FileChooserDialog(title="Исполняемый файл", transient_for=d, action=Gtk.FileChooserAction.OPEN)
+            chooser.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Выбрать", Gtk.ResponseType.OK)
+            if chooser.run() == Gtk.ResponseType.OK:
+                path = os.path.realpath(chooser.get_filename())
+                if os.path.isfile(path) and os.access(path, os.X_OK):
+                    if path not in paths:
+                        paths[path] = (Path(path).name, path, "")
+                        which.append(path, path)
+                    which.set_active_id(path)
+                else:
+                    self.message("Выберите исполняемый файл.")
+            chooser.destroy()
+        area.add(button("Выбрать файл…", browse))
+        route = combo(self.choices(), self.key(old.get("Policy", self.settings["Default"])))
+        area.add(label("Маршрут"))
+        area.add(route)
+        children = Gtk.CheckButton(label="Применять правило к дочерним процессам")
+        children.set_active(old.get("Children", True))
+        area.add(children)
+        d.show_all()
+        while d.run() == Gtk.ResponseType.OK:
+            path = which.get_active_id()
+            if not path or any(r["Path"] == path and i != index for i, r in enumerate(self.settings["Rules"])):
+                self.message("Выберите приложение без другого правила.")
+                continue
+            name, path, desktop = paths[path]
+            rule = dict(Name=name, Path=path, Desktop=desktop, Children=children.get_active(),
+                        Policy=self.policy(route.get_active_id()))
+            if self.commit(lambda cfg: self.put(cfg, "Rules", index, rule)):
+                self.render(0)
+                break
+        d.destroy()
+
+    def remove(self, group, i):
+        if group == "Profiles":
+            key = self.settings[group][i]["ID"]
+            policies = [self.settings["Default"]] + [r["Policy"] for r in self.settings["Rules"]]
+            if any(p.get("ProxyID") == key for p in policies):
+                self.message("Сервер используется. Сначала измените маршрут в правилах.")
+                return
+        def drop(cfg):
+            del cfg[group][i]
+            if group == "Profiles" and cfg["DefaultProxy"] == key:
+                cfg["DefaultProxy"] = next((p["ID"] for p in cfg[group]), "")
+        if self.commit(drop):
+            self.render()
+
+    def launch(self, index):
+        rule = self.settings["Rules"][index]
+        try:
+            job = scoped_launch(rule)
+            def watch():
+                _, err = job.communicate()
+                if job.returncode:
+                    GLib.idle_add(self.message, err.decode(errors="replace").strip() or "Ошибка запуска")
+            threading.Thread(target=watch, daemon=True).start()
+        except (ValueError, OSError, GLib.Error) as err:
+            self.message(err)
+
+    def test(self, index):
+        cfg = dict(self.settings, TestProxy=self.settings["Profiles"][index]["ID"])
+        def task():
+            try:
+                ret = subprocess.run([CORE, "test"], input=wire(cfg), capture_output=True, timeout=24)
+                if ret.returncode:
+                    raise ValueError(ret.stderr.decode(errors="replace").strip())
+                result = json.loads(ret.stdout.decode().split("@proxyrey:tested ", 1)[1])
+                msg = f"Внешний IP: {result['IP']}\nВремя ответа: {result['Milliseconds']} мс"
+            except (ValueError, OSError, IndexError, subprocess.SubprocessError) as err:
+                msg = str(err)
+            GLib.idle_add(self.message, msg)
+        threading.Thread(target=task, daemon=True).start()
+
+    def toggle_tunnel(self):
+        if self.proc:
+            self.stop()
+        else:
+            self.start()
+
+    def start(self):
+        try:
+            proc = subprocess.Popen(["/usr/bin/pkexec", "--disable-internal-agent", CORE, "run"],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            self.proc = proc
+            proc.stdin.write(wire(self.settings))
+            proc.stdin.flush()
+        except OSError as err:
+            if self.proc:
+                self.proc.stdin.close()
+                self.proc.wait()
+            self.proc = None
+            self.message(err)
+            return
+        self.stopping = False
+        self.status.set_text("Ожидаем разрешения на подключение…")
+        self.toggle.set_label("Отключить")
+        self.render()
+        def listen():
+            last = ""
+            for data in proc.stdout:
+                line = data.decode(errors="replace").strip()
+                if line.startswith("@proxyrey:ready "):
+                    GLib.idle_add(self.ready, proc)
+                elif line:
+                    last = line
+            code = proc.wait()
+            GLib.idle_add(self.finished, proc, code, last)
+        threading.Thread(target=listen, daemon=True).start()
+
+    def ready(self, proc):
+        if self.proc is proc and not self.stopping:
+            self.status.set_text("Подключено")
+            self.commit(lambda cfg: cfg.update(Resume=True))
+
+    def stop(self):
+        self.stopping = True
+        self.commit(lambda cfg: cfg.update(Resume=False))
+        self.status.set_text("Отключаемся…")
+        self.toggle.set_sensitive(False)
+        self.proc.stdin.close()
+
+    def finished(self, proc, code, last):
+        if self.proc is not proc:
+            return
+        self.proc = None
+        proc.stdin.close()
+        self.status.set_text("Отключено")
+        self.toggle.set_label("Подключить")
+        self.toggle.set_sensitive(True)
+        self.render()
+        if self.quitting:
+            self.get_application().quit()
+        elif code and not self.stopping:
+            self.present()
+            self.message(last or f"Система не запустила туннель (код {code}).")
+
+
+class Application(Gtk.Application):
+    def __init__(self, auto):
+        super().__init__(application_id="org.proxyrey.Desktop")
+        self.auto = auto
+
+    def do_activate(self):
+        win = self.get_active_window()
+        if win:
+            win.present()
+            return
+        win = Window(self)
+        win.show_all()
+        if win.restore_error:
+            win.message(win.restore_error)
+        elif self.auto and win.settings["Resume"]:
+            win.start()
+        if self.auto:
+            GLib.timeout_add(1200, lambda: win.tray_visible() and win.hide())
+
+
+if __name__ == "__main__":
+    sys.exit(Application("--autostart" in sys.argv[1:]).run([sys.argv[0]]))

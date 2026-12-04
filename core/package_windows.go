@@ -43,3 +43,23 @@ func packageRuleKey(path string) string {
 	fields[1] = "*"
 	return windowsAppsRoot + strings.Join(fields, "_") + `\` + inner
 }
+
+const systemDNSTag = "windows-dns"
+const rulePathError = "правило должно указывать на полный путь к .exe"
+
+func validRulePath(path string) bool {
+	return filepath.IsAbs(path) && strings.EqualFold(filepath.Ext(path), ".exe")
+}
+
+func normalizePath(path string) string {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return ""
+	}
+	if strings.HasPrefix(path, `\\?\UNC\`) {
+		path = `\\` + path[8:]
+	} else {
+		path = strings.TrimPrefix(path, `\\?\`)
+	}
+	return strings.ToLower(filepath.Clean(path))
+}

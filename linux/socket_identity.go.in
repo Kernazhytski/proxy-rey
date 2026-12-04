@@ -1,0 +1,8 @@
+// Installed into the pinned, private sing-box source tree by build-core.ps1.
+package process
+
+import "net/netip"
+
+func (s *linuxSearcher) SocketIdentity(network string, src, dst netip.AddrPort) (uint32, uint32, error) {
+	return s.resolveSocketByNetlink(network, src, dst)
+}

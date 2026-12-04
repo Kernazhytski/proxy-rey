@@ -1,0 +1,76 @@
+name: proxyrey
+arch: amd64
+platform: linux
+version: 1.0.0
+release: 1
+maintainer: ProxyRey <release@proxyrey.invalid>
+description: Graphical per-application proxy router for Linux desktops
+license: GPL-3.0-or-later
+section: net
+priority: optional
+contents:
+  - src: linux/proxyrey
+    dst: /usr/bin/proxyrey
+    file_info:
+      mode: 0755
+  - src: .build/linux-amd64/proxyrey-core
+    dst: /usr/lib/proxyrey/proxyrey-core
+    file_info:
+      mode: 0755
+  - src: linux/proxyrey.desktop
+    dst: /usr/share/applications/proxyrey.desktop
+    file_info:
+      mode: 0644
+  - src: linux/proxyrey.svg
+    dst: /usr/share/icons/hicolor/scalable/apps/proxyrey.svg
+    file_info:
+      mode: 0644
+  - src: linux/org.proxyrey.tunnel.policy
+    dst: /usr/share/polkit-1/actions/org.proxyrey.tunnel.policy
+    file_info:
+      mode: 0644
+  - src: core/COPYING
+    dst: /usr/share/licenses/proxyrey/COPYING
+    file_info:
+      mode: 0644
+  - src: .build/linux-amd64/sing-box-LICENSE.txt
+    dst: /usr/share/licenses/proxyrey/sing-box-LICENSE.txt
+    file_info:
+      mode: 0644
+  - src: .build/linux-amd64/THIRD-PARTY-NOTICES.txt
+    dst: /usr/share/licenses/proxyrey/THIRD-PARTY-NOTICES.txt
+    file_info:
+      mode: 0644
+overrides:
+  deb:
+    recommends:
+      - gir1.2-ayatanaappindicator3-0.1
+    depends:
+      - python3 (>= 3.8)
+      - python3-gi
+      - gir1.2-gtk-3.0
+      - librsvg2-common
+      - pkexec | policykit-1
+      - systemd
+      - ca-certificates
+  rpm:
+    depends:
+      - python3
+      - python3-gobject
+      - gobject-introspection
+      - gtk3
+      - polkit
+      - systemd
+      - ca-certificates
+  archlinux:
+    depends:
+      - python
+      - python-gobject
+      - gtk3
+      - polkit
+      - systemd
+      - ca-certificates
+deb:
+  compression: xz
+rpm:
+  compression: xz

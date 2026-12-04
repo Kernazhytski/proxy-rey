@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	box "github.com/sagernet/sing-box"
@@ -26,7 +27,7 @@ const messagePrefix = "@proxyrey:"
 
 func main() {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: ProxyRey.Core.exe run|check|test|inspect")
+		fmt.Fprintln(os.Stderr, "usage: proxyrey-core run|check|test|inspect")
 		os.Exit(2)
 	}
 	mode := os.Args[1]
@@ -73,12 +74,12 @@ func run(mode string, input io.Reader, s settings) error {
 	if mode != "run" && mode != "check" && mode != "test" {
 		return errors.New("неизвестный режим")
 	}
-	ipv6 := mode == "test" || !windowsIPv6Disabled()
+	ipv6 := mode == "test" || !ipv6Disabled()
 	raw, rules, err := s.configuration(mode, ipv6)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	ctx = include.Context(service.ContextWithDefaultRegistry(ctx))
 	if mode == "run" {

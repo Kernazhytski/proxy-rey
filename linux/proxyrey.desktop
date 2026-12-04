@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ProxyRey
+Comment=Choose a proxy for each application
+Comment[ru]=Выбор прокси для каждого приложения
+Exec=/usr/bin/proxyrey
+Icon=proxyrey
+Categories=Network;
+Terminal=false
+StartupNotify=true

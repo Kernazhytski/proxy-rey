@@ -62,3 +62,5 @@ func windowsIPv6Disabled() bool {
 	}
 	return true
 }
+
+func ipv6Disabled() bool { return windowsIPv6Disabled() }
