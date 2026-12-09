@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"path/filepath"
+	"runtime"
 	"strings"
 )
 
@@ -34,8 +35,10 @@ type settings struct {
 type object map[string]any
 
 const (
-	directTag = "direct"
-	blockTag  = "block"
+	directTag  = "direct"
+	blockTag   = "block"
+	tunnelIPv4 = "172.31.253.1"
+	tunnelIPv6 = "fdfe:5052:4559::1"
 )
 
 func proxyTag(id string) string { return "proxy-" + id }
@@ -159,21 +162,31 @@ func (s settings) configuration(mode string, ipv6 bool) (object, map[string]appl
 		dnsServers = append(dnsServers, doh(dnsTag, chosenDNSProxy))
 	}
 	dns := object{"servers": dnsServers, "final": dnsTag}
-	addresses := []string{"172.31.253.1/30"}
+	addresses := []string{tunnelIPv4 + "/30"}
 	dnsAddresses := []string{"172.31.253.2"}
 	if ipv6 {
-		addresses = append(addresses, "fdfe:5052:4559::1/126")
+		addresses = append(addresses, tunnelIPv6+"/126")
 		dnsAddresses = append(dnsAddresses, "fdfe:5052:4559::2")
 	} else {
 		dns["strategy"] = "ipv4_only"
 	}
 	cfg["dns"] = dns
 	cfg["outbounds"] = outbounds
-	cfg["inbounds"] = []object{{
+	inbound := object{
 		"type": "tun", "tag": "tun", "interface_name": "ProxyRey",
 		"address": addresses, "dns_address": dnsAddresses,
 		"auto_route": true, "strict_route": true, "stack": "gvisor", "mtu": 1500,
-	}}
+	}
+	if runtime.GOOS == "windows" {
+		// Prefer the tunnel over any default route added by Windows at logon.
+		// More specific connected routes, such as the local subnet, still win.
+		prefixes := []string{"0.0.0.0/1", "128.0.0.0/1"}
+		if ipv6 {
+			prefixes = append(prefixes, "::/1", "8000::/1")
+		}
+		inbound["route_address"] = prefixes
+	}
+	cfg["inbounds"] = []object{inbound}
 	// The OS may not be able to identify a socket. Applying Direct to that
 	// socket could silently bypass a rule. The searcher labels known defaults.
 	route["rules"] = append(rules, object{"action": "reject"})

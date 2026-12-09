@@ -4,6 +4,7 @@ using System.ComponentModel;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -81,8 +82,8 @@ namespace ProxyRey
             }, null, Timeout.Infinite, false);
             application.Startup += async delegate
             {
-                if (atLogon) await screen.RestoreAsync();
-                else screen.Reveal();
+                if (!atLogon) screen.Reveal();
+                await screen.RestoreAsync();
             };
             try { return application.Run(); }
             finally { reveal.Unregister(null); }
@@ -124,12 +125,14 @@ namespace ProxyRey
 
     internal sealed class MainScreen : IDisposable
     {
+        private static readonly Regex terminalFormatting = new Regex(@"\x1B\[[0-?]*[ -/]*[@-~]", RegexOptions.Compiled);
         private Settings settings;
         private readonly StackPanel rows;
         private readonly Button rulesNav, serversNav, add, connect, apply;
         private readonly TextBlock pageTitle, pageDetail, statusTitle, statusDetail;
         private readonly Ellipse statusDot;
         private readonly List<string> logs = new List<string>();
+        private readonly List<string> tunnelLog = new List<string>();
         private readonly Dictionary<string, string> lastProbe = new Dictionary<string, string>();
         private readonly HashSet<string> probing = new HashSet<string>();
         private CoreClient core;
@@ -411,8 +414,8 @@ namespace ProxyRey
             if (!tunnelIPv6) detail = "Режим IPv4. " + detail;
             statusTitle.Text = busy ? "Настраиваем туннель…" : running ? "Туннель включён" :
                 restore != null ? "Восстанавливаем туннель…" : fault != null ? "Туннель остановлен" : "Туннель выключен";
-            statusDetail.Text = busy ? "Меняем маршруты Windows." : running ? detail :
-                restore != null ? "После входа в Windows повторяем подключение." : fault ?? issue ?? "Настройки готовы к подключению.";
+            statusDetail.Text = busy ? "Настраиваем и проверяем маршруты Windows." : running ? detail :
+                restore != null ? fault ?? "Повторяем подключение автоматически." : fault ?? issue ?? "Настройки готовы к подключению.";
             statusDot.Fill = UI.Brush(busy ? "#F7CF89" : running ? "#B9F59E" : fault != null ? "#FFB2A9" : "#8197AD");
             string action = running ? "Отключить" : restore != null ? "Отменить восстановление" : "Подключить";
             connect.Content = action;
@@ -430,33 +433,50 @@ namespace ProxyRey
             {
                 if (restore != null) restore.Cancel();
                 RememberTunnel(false);
+                LogTunnel(core == null ? "Восстановление отменено вручную." : "Туннель отключён вручную.");
                 await StopAsync();
             }
             else await ConnectAsync(false);
         }
 
-        public async Task RestoreAsync()
+        public async Task RestoreAsync(int firstDelay = 0)
         {
-            if (!settings.ResumeTunnel) return;
-            if (ConfigurationIssue() != null)
+            if (restore != null || core != null || quitting) return;
+            if (!settings.ResumeTunnel)
             {
-                fault = ConfigurationIssue();
-                RefreshStatus();
-                if (tray != null) tray.ReportStartupFailure();
+                LogTunnel("В настройках сохранено выключенное состояние туннеля.");
                 return;
             }
             var attempt = new CancellationTokenSource();
             restore = attempt;
-            int[] delays = { 0, 3, 8, 15 };
+            int[] retryDelays = { 3, 8, 15, 30, 60 };
+            int delay = firstDelay;
+            int failures = 0;
+            LogTunnel("Начато автоматическое восстановление туннеля.");
             RefreshStatus();
             try
             {
-                foreach (int seconds in delays)
+                while (!quitting && settings.ResumeTunnel)
                 {
-                    await Task.Delay(TimeSpan.FromSeconds(seconds), attempt.Token);
-                    if (quitting || attempt.IsCancellationRequested || await ConnectAsync(true)) return;
+                    string issue = ConfigurationIssue();
+                    if (issue != null)
+                    {
+                        fault = issue;
+                        LogTunnel("Автоматическое восстановление остановлено. " + issue);
+                        if (tray != null) tray.ReportStartupFailure(false);
+                        return;
+                    }
+                    await Task.Delay(TimeSpan.FromSeconds(delay), attempt.Token);
+                    if (quitting || attempt.IsCancellationRequested || core != null) return;
+                    if (await ConnectAsync(true) && core != null)
+                    {
+                        LogTunnel("Туннель восстановлен.");
+                        return;
+                    }
+                    if (quitting || attempt.IsCancellationRequested) return;
+                    if (++failures == 4 && tray != null) tray.ReportStartupFailure(true);
+                    delay = retryDelays[Math.Min(failures - 1, retryDelays.Length - 1)];
                 }
-                if (tray != null) tray.ReportStartupFailure();
             }
             catch (OperationCanceledException) { }
             finally
@@ -490,13 +510,14 @@ namespace ProxyRey
                     pendingChanges = startingRevision != revision;
                     ObserveCore(client);
                     if (!quitting && core != null) RememberTunnel(true);
+                    if (!automatic && core != null) LogTunnel("Туннель подключён вручную.");
                     return core != null;
                 }
                 try { await client.StopAsync(); }
                 catch (Exception stopError) { Log(stopError.Message); }
                 finally { client.Dispose(); }
                 fault = "Подключить туннель не удалось. См. диагностику.";
-                Log(failure.Message);
+                LogTunnel("Подключить туннель не удалось. " + failure.Message);
                 if (!automatic && !quitting) ShowError(failure.Message);
                 return false;
             }
@@ -515,7 +536,10 @@ namespace ProxyRey
             observed.Dispose();
             pendingChanges = false;
             fault = "Движок завершился. Подробности в диагностике.";
+            LogTunnel(fault);
             RefreshStatus();
+            if (!quitting && restore == null && settings.ResumeTunnel)
+                await RestoreAsync(10);
         }
 
         private async Task StopAsync()
@@ -590,9 +614,20 @@ namespace ProxyRey
         {
             lock (logs)
             {
-                logs.Add(DateTime.Now.ToString("HH:mm:ss") + "  " + message);
+                logs.Add(DiagnosticLine(message));
                 if (logs.Count > 120) logs.RemoveAt(0);
             }
+        }
+
+        private void LogTunnel(string message)
+        {
+            tunnelLog.Add(DiagnosticLine(message));
+            if (tunnelLog.Count > 40) tunnelLog.RemoveAt(0);
+        }
+
+        private static string DiagnosticLine(string message)
+        {
+            return DateTime.Now.ToString("HH:mm:ss") + "  " + terminalFormatting.Replace(message, "");
         }
 
         private void ShowDiagnostics()
@@ -600,11 +635,17 @@ namespace ProxyRey
             var root = new Grid();
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            var hint = UI.Hint("События туннеля и результаты ошибок за текущий запуск.");
+            var hint = UI.Hint("Подключения и сообщения движка за текущий запуск.");
             hint.Margin = new Thickness(0, 0, 0, 10);
             root.Children.Add(hint);
             string text;
-            lock (logs) text = logs.Count == 0 ? "Пока нет событий." : String.Join(Environment.NewLine, logs.ToArray());
+            lock (logs)
+            {
+                text = String.Join(Environment.NewLine, tunnelLog);
+                if (logs.Count > 0) text += (text.Length == 0 ? "" : Environment.NewLine + Environment.NewLine) +
+                    "Сообщения движка" + Environment.NewLine + String.Join(Environment.NewLine, logs);
+            }
+            if (text.Length == 0) text = "Пока нет событий.";
             var output = new TextBox { Text = text, IsReadOnly = true, TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalContentAlignment = VerticalAlignment.Top };
             Grid.SetRow(output, 1);
             root.Children.Add(output);

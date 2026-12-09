@@ -1,7 +1,11 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"net"
+	"net/netip"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -64,3 +68,46 @@ func windowsIPv6Disabled() bool {
 }
 
 func ipv6Disabled() bool { return windowsIPv6Disabled() }
+
+func waitForTunnelRoutes(ctx context.Context, ipv6 bool) error {
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(400 * time.Millisecond)
+	defer ticker.Stop()
+	var stableSince time.Time
+	for {
+		if tunnelRoutesActive(ipv6) {
+			if stableSince.IsZero() {
+				stableSince = time.Now()
+			} else if time.Since(stableSince) >= time.Second {
+				return nil
+			}
+		} else {
+			stableSince = time.Time{}
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("Windows ещё не направляет новые соединения в туннель ProxyRey: %w", ctx.Err())
+		case <-ticker.C:
+		}
+	}
+}
+
+func tunnelRoutesActive(ipv6 bool) bool {
+	if !usesTunnelSource("udp4", "1.1.1.1:443", tunnelIPv4) ||
+		!usesTunnelSource("udp4", "208.67.222.222:443", tunnelIPv4) {
+		return false
+	}
+	return !ipv6 || usesTunnelSource("udp6", "[2606:4700:4700::1111]:443", tunnelIPv6)
+}
+
+// Connecting a UDP socket selects its source address. No datagram is sent.
+func usesTunnelSource(network, destination, source string) bool {
+	remote := net.UDPAddrFromAddrPort(netip.MustParseAddrPort(destination))
+	conn, err := net.DialUDP(network, nil, remote)
+	if err != nil {
+		return false
+	}
+	defer conn.Close()
+	return conn.LocalAddr().(*net.UDPAddr).AddrPort().Addr() == netip.MustParseAddr(source)
+}

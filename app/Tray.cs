@@ -45,9 +45,11 @@ namespace ProxyRey
             toggle.Enabled = enabled;
         }
 
-        public void ReportStartupFailure()
+        public void ReportStartupFailure(bool retrying)
         {
-            icon.ShowBalloonTip(5000, "ProxyRey", "Туннель не восстановился. Откройте ProxyRey для подробностей.", Forms.ToolTipIcon.Warning);
+            string text = retrying ? "Туннель пока недоступен. ProxyRey продолжит попытки подключения."
+                : "Туннель не восстановился. Откройте ProxyRey для подробностей.";
+            icon.ShowBalloonTip(5000, "ProxyRey", text, Forms.ToolTipIcon.Warning);
         }
 
         public void Dispose()

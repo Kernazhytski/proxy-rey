@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"os/exec"
+	"slices"
 	"testing"
 	"time"
 
@@ -18,6 +19,26 @@ import (
 	"github.com/sagernet/sing/service"
 	"golang.org/x/sys/windows"
 )
+
+func TestWindowsTunnelRouteConfiguration(t *testing.T) {
+	cfg := settings{Default: policy{Action: directTag}}
+	for _, tc := range []struct {
+		ipv6 bool
+		want []string
+	}{
+		{false, []string{"0.0.0.0/1", "128.0.0.0/1"}},
+		{true, []string{"0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"}},
+	} {
+		config, _, err := cfg.configuration("run", tc.ipv6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := config["inbounds"].([]object)[0]["route_address"].([]string)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("IPv6 enabled=%t: route prefixes %v, want %v", tc.ipv6, got, tc.want)
+		}
+	}
+}
 
 func TestIPv4TunRoutesChildThroughSOCKS(t *testing.T) {
 	if !windows.GetCurrentProcessToken().IsElevated() {

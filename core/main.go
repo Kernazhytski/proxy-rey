@@ -127,6 +127,12 @@ func run(mode string, input io.Reader, s settings) error {
 		}
 		return send("tested", object{"IP": address, "Milliseconds": elapsed.Milliseconds()})
 	}
+	if err := waitForTunnelRoutes(ctx, ipv6); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
 	if err := send("ready", object{"IPv6": ipv6}); err != nil {
 		return err
 	}

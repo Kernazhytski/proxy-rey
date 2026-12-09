@@ -15,9 +15,9 @@ if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne 'E410472F50B580C05087ACC9
 }
 Expand-Archive -LiteralPath $archive -DestinationPath $dir -Force
 $packages = [ordered]@{
-    deb = 'proxyrey_1.0.1-1_amd64.deb'
-    rpm = 'proxyrey-1.0.1-1.x86_64.rpm'
-    archlinux = 'proxyrey-1.0.1-1-x86_64.pkg.tar.zst'
+    deb = 'proxyrey_1.0.2-1_amd64.deb'
+    rpm = 'proxyrey-1.0.2-1.x86_64.rpm'
+    archlinux = 'proxyrey-1.0.2-1-x86_64.pkg.tar.zst'
 }
 $checksums = foreach ($kind in $packages.Keys) {
     $file = $packages[$kind]

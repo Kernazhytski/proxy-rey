@@ -1,7 +1,7 @@
 name: proxyrey
 arch: amd64
 platform: linux
-version: 1.0.1
+version: 1.0.2
 release: 1
 maintainer: ProxyRey <release@proxyrey.invalid>
 description: Graphical per-application proxy router for Linux desktops

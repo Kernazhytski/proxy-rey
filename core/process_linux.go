@@ -22,6 +22,8 @@ const rulePathError = "выберите исполняемый файл с по�
 func validRulePath(path string) bool { return filepath.IsAbs(path) && path != "/" }
 func packageRuleKey(string) string   { return "" }
 
+func waitForTunnelRoutes(context.Context, bool) error { return nil }
+
 func normalizePath(path string) string {
 	if path == "" {
 		return ""

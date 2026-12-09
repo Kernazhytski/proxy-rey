@@ -19,7 +19,7 @@
         <StackPanel DockPanel.Dock="Bottom">
           <Button x:Name="Preferences" Content="Параметры" Style="{StaticResource Nav}"/>
           <Button x:Name="Diagnostics" Content="Диагностика" Style="{StaticResource Nav}"/>
-          <TextBlock Style="{StaticResource MutedText}" Text="Windows · 1.0.2" FontSize="12" Margin="13,7,0,0"/>
+          <TextBlock Style="{StaticResource MutedText}" Text="Windows · 1.0.4" FontSize="12" Margin="13,7,0,0"/>
         </StackPanel>
       </DockPanel>
     </Border>

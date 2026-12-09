@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
-  <Product Id="01BCD235-DE9B-4420-8D0A-087820B7DBA6" Name="ProxyRey" Language="1049" Codepage="1251" Version="1.0.2"
+  <Product Id="2DC37D5C-ADC8-471F-83C8-53DAB241E270" Name="ProxyRey" Language="1049" Codepage="1251" Version="1.0.4"
            Manufacturer="ProxyRey" UpgradeCode="F6F17465-DC89-4428-8A62-3A067FDBBD93">
     <Package InstallerVersion="500" Compressed="yes" InstallScope="perMachine" Platform="x64"/>
     <MajorUpgrade DowngradeErrorMessage="Уже установлена более новая версия ProxyRey."
