@@ -161,6 +161,8 @@ namespace ProxyRey
             if (!choose) heading.Children.Add(UI.Hint(existing.Path));
             AppEntry selected = null;
             var error = UI.Error();
+            var configured = AppCatalog.ConfiguredPaths(settings.Rules);
+            const string duplicate = "У приложения уже есть правило. Его можно изменить в основном списке.";
             if (choose)
             {
                 var search = new TextBox();
@@ -184,10 +186,11 @@ namespace ProxyRey
                 var available = new List<AppEntry>();
                 Action filter = delegate
                 {
+                    AppEntry previous = selected;
                     string query = search.Text.Trim();
                     catalog.ItemsSource = available.Where(a => a.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
                         a.Path.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
-                    if (selected != null) catalog.SelectedItem = selected;
+                    if (previous != null) catalog.SelectedItem = previous;
                 };
                 search.TextChanged += delegate { filter(); };
                 catalog.SelectionChanged += delegate { selected = catalog.SelectedItem as AppEntry; };
@@ -200,6 +203,8 @@ namespace ProxyRey
                     var picker = new OpenFileDialog { Filter = "Приложения (*.exe)|*.exe", CheckFileExists = true, DereferenceLinks = true };
                     if (picker.ShowDialog(dialog) != true) return;
                     string path = picker.FileName;
+                    if (configured(path)) { error.Text = duplicate; return; }
+                    error.Text = "";
                     AppEntry entry = available.FirstOrDefault(a => String.Equals(a.Path, path, StringComparison.OrdinalIgnoreCase));
                     if (entry == null)
                     {
@@ -220,11 +225,9 @@ namespace ProxyRey
                     try
                     {
                         var entries = await Task.Run((Func<List<AppEntry>>)AppCatalog.Load);
-                        var previous = selected;
                         foreach (var entry in entries)
-                            if (!available.Any(a => String.Equals(a.Path, entry.Path, StringComparison.OrdinalIgnoreCase))) available.Add(entry);
+                            if (!configured(entry.Path) && !available.Any(a => String.Equals(a.Path, entry.Path, StringComparison.OrdinalIgnoreCase))) available.Add(entry);
                         filter();
-                        if (previous != null) catalog.SelectedItem = previous;
                         listStatus.Text = "Можно выбрать запущенную программу или найти файл .exe.";
                     }
                     catch (Exception) { listStatus.Text = "Список недоступен. Выберите файл через «Обзор .exe…»."; }
@@ -248,9 +251,9 @@ namespace ProxyRey
             {
                 if (choose && selected == null) { error.Text = "Выберите приложение из списка."; return; }
                 string path = choose ? selected.Path : existing.Path;
-                if (choose && settings.Rules.Any(r => String.Equals(path, r.Path, StringComparison.OrdinalIgnoreCase)))
+                if (choose && configured(path))
                 {
-                    error.Text = "У приложения уже есть правило. Его можно изменить в основном списке.";
+                    error.Text = duplicate;
                     return;
                 }
                 if (!policy.HasServer) { error.Text = "Добавьте сервер в разделе «Серверы»."; return; }

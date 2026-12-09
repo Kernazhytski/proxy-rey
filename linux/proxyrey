@@ -372,8 +372,10 @@ class Window(Gtk.ApplicationWindow):
     def edit_rule(self, index):
         old = self.settings["Rules"][index] if index is not None else {}
         d, area = self.dialog("Правило приложения")
-        catalog = app_catalog()
-        selected = old.get("Path", "")
+        configured = {os.path.realpath(r["Path"]) for i, r in enumerate(self.settings["Rules"])
+                      if i != index}
+        catalog = [r for r in app_catalog() if os.path.realpath(r[1]) not in configured]
+        selected = os.path.realpath(old["Path"]) if old else ""
         if selected and all(r[1] != selected for r in catalog):
             catalog.append((old.get("Name", selected), selected, old.get("Desktop", "")))
         paths = {r[1]: r for r in catalog}
@@ -385,7 +387,9 @@ class Window(Gtk.ApplicationWindow):
             chooser.add_buttons("Отмена", Gtk.ResponseType.CANCEL, "Выбрать", Gtk.ResponseType.OK)
             if chooser.run() == Gtk.ResponseType.OK:
                 path = os.path.realpath(chooser.get_filename())
-                if os.path.isfile(path) and os.access(path, os.X_OK):
+                if path in configured:
+                    self.message("У приложения уже есть правило. Его можно изменить в основном списке.")
+                elif os.path.isfile(path) and os.access(path, os.X_OK):
                     if path not in paths:
                         paths[path] = (Path(path).name, path, "")
                         which.append(path, path)
@@ -403,7 +407,7 @@ class Window(Gtk.ApplicationWindow):
         d.show_all()
         while d.run() == Gtk.ResponseType.OK:
             path = which.get_active_id()
-            if not path or any(r["Path"] == path and i != index for i, r in enumerate(self.settings["Rules"])):
+            if not path or os.path.realpath(path) in configured:
                 self.message("Выберите приложение без другого правила.")
                 continue
             name, path, desktop = paths[path]

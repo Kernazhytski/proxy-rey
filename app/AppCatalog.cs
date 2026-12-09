@@ -6,6 +6,7 @@ using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text;
+using System.Globalization;
 
 namespace ProxyRey
 {
@@ -19,6 +20,52 @@ namespace ProxyRey
 
     internal static class AppCatalog
     {
+        private static readonly string WindowsApps = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps") + "\\";
+
+        private static string RulePath(string path)
+        {
+            path = (path ?? "").Trim().Replace('/', '\\');
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) path = @"\\" + path.Substring(8);
+            else if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path.Substring(4);
+            return path;
+        }
+
+        // Match the protected package path in the same way as the Windows core.
+        // Keep the architecture, publisher and path to the executable exact.
+        private static string PackageRuleKey(string path)
+        {
+            if (!path.StartsWith(WindowsApps, StringComparison.OrdinalIgnoreCase)) return null;
+            int separator = path.IndexOf('\\', WindowsApps.Length);
+            if (separator < 0 || separator == path.Length - 1) return null;
+            string[] fields = path.Substring(WindowsApps.Length, separator - WindowsApps.Length).Split('_');
+            if (fields.Length != 5 || fields[0].Length == 0 || fields[2].Length == 0 || fields[4].Length == 0) return null;
+            string[] version = fields[1].Split('.');
+            ushort part;
+            if (version.Length != 4 || version.Any(v => !UInt16.TryParse(v, NumberStyles.None, CultureInfo.InvariantCulture, out part))) return null;
+            fields[1] = "*";
+            return WindowsApps + String.Join("_", fields) + path.Substring(separator);
+        }
+
+        public static Func<string, bool> ConfiguredPaths(IEnumerable<ApplicationRule> rules)
+        {
+            var exact = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var packages = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rule in rules)
+            {
+                string path = RulePath(rule.Path);
+                exact.Add(path);
+                if (rule.Policy == null || rule.Policy.Action == "direct") continue;
+                string key = PackageRuleKey(path);
+                if (key != null) packages.Add(key);
+            }
+            return path =>
+            {
+                path = RulePath(path);
+                return exact.Contains(path) || packages.Contains(PackageRuleKey(path));
+            };
+        }
+
         [DllImport("kernel32.dll")]
         private static extern IntPtr OpenProcess(uint access, bool inherit, int id);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
