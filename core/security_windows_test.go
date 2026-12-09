@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/netip"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -50,9 +51,9 @@ func TestIncompleteAncestry(t *testing.T) {
 }
 
 func TestDesktopShellWithExitedLauncherUsesDefault(t *testing.T) {
-	shell := &processNode{path: `c:\windows\explorer.exe`, parentKnown: true, parentID: 10, parent: &processNode{}}
+	shell := &processNode{path: `c:\windows\explorer.exe`, parentKnown: true, parentID: 10, parent: &processNode{exited: time.Now()}}
 	child := &processNode{path: `c:\apps\browser.exe`, parent: shell}
-	searcher := routingSearcher{inherit: true, desktopRoot: shell, defaultTag: directTag, rules: map[string]applicationRule{}}
+	searcher := routingSearcher{inherit: true, desktopRoot: shell, trackingSince: time.Now(), defaultTag: directTag, rules: map[string]applicationRule{}}
 	if got := searcher.pickRoute(child, false); got != directTag {
 		t.Fatal("shell-launched browser:", got)
 	}
@@ -71,6 +72,60 @@ func TestDesktopShellWithExitedLauncherUsesDefault(t *testing.T) {
 	searcher.rules[shell.parent.path] = applicationRule{Policy: policy{Action: blockTag}, Children: true}
 	if got := searcher.pickRoute(child, false); got != blockTag {
 		t.Fatal("recovered launcher rule:", got)
+	}
+}
+
+func TestDesktopRoutingAfterEarlyLogon(t *testing.T) {
+	now := time.Now()
+	s := routingSearcher{inherit: true, defaultTag: directTag, trackingSince: now, systemDir: `c:\windows\system32`,
+		nodes: map[uint32]*processNode{}, rules: map[string]applicationRule{}}
+	// Windows reused the original session launcher's PID after it started winlogon.
+	s.nodes[17] = &processNode{born: now.Add(time.Second)}
+	winlogon := &processNode{path: s.systemDir + `\winlogon.exe`, born: now.Add(-time.Minute), parentKnown: true, parentID: 17}
+	userinit := &processNode{path: s.systemDir + `\userinit.exe`, parent: winlogon}
+	shell := &processNode{path: `c:\windows\explorer.exe`, parent: userinit}
+	chrome := &processNode{path: `c:\apps\chrome.exe`, parent: shell}
+	service := &processNode{path: chrome.path, parent: chrome}
+	assert := func(want string) {
+		t.Helper()
+		if got := s.pickRoute(service, false); got != want {
+			t.Fatalf("Chrome network process route = %q, want %q", got, want)
+		}
+	}
+	assert(blockTag) // A process named explorer.exe is insufficient.
+	s.desktopRoot = shell
+	assert(directTag)
+	userinit.exited = now.Add(time.Second)
+	assert(directTag)
+	s.rules[winlogon.path] = applicationRule{Policy: policy{Action: "proxy-a"}, Children: true}
+	assert("proxy-a")
+	s.rules[chrome.path] = applicationRule{Policy: policy{Action: blockTag}}
+	assert(blockTag)
+	delete(s.rules, chrome.path)
+	delete(s.rules, winlogon.path)
+	s.defaultTag = "proxy-b"
+	assert("proxy-b")
+	userinit.path = `c:\other\userinit.exe`
+	assert(blockTag)
+	// No unidentified launcher is trusted for a new shell started during tracking.
+	shell.born, shell.parent, shell.parentID, shell.parentKnown = now.Add(time.Second), nil, 17, true
+	assert(blockTag)
+}
+
+func TestDesktopLauncherExitsDuringSession(t *testing.T) {
+	now := time.Now()
+	// Use a real live PID so an empty image name alone cannot prove exit.
+	launcher := &processNode{}
+	shell := &processNode{path: `c:\windows\explorer.exe`, parentKnown: true,
+		born: now, parentID: uint32(os.Getpid()), parent: launcher}
+	s := routingSearcher{inherit: true, desktopRoot: shell, trackingSince: now.Add(time.Second), defaultTag: directTag}
+	browser := &processNode{path: `c:\apps\chrome.exe`, parent: shell}
+	if got := s.pickRoute(browser, false); got != blockTag {
+		t.Fatal("unidentified live parent:", got)
+	}
+	launcher.exited = now.Add(2 * time.Second)
+	if got := s.pickRoute(browser, false); got != directTag {
+		t.Fatal("launcher exited after core startup:", got)
 	}
 }
 
