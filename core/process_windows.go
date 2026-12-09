@@ -31,22 +31,24 @@ type processNode struct {
 }
 
 type routingSearcher struct {
-	rules      map[string]applicationRule
-	defaultTag string
-	self       string
-	guiPID     uint32
-	guiBorn    time.Time
-	inherit    bool
-	mu         sync.Mutex
-	nodes      map[uint32]*processNode
-	volumes    map[string]string
-	stopTrace  func() error
-	consumer   *etw.Consumer
-	nextPrune  time.Time
-	closeOnce  sync.Once
+	rules       map[string]applicationRule
+	defaultTag  string
+	self        string
+	guiPID      uint32
+	guiBorn     time.Time
+	desktopRoot *processNode
+	inherit     bool
+	mu          sync.Mutex
+	nodes       map[uint32]*processNode
+	volumes     map[string]string
+	stopTrace   func() error
+	consumer    *etw.Consumer
+	nextPrune   time.Time
+	closeOnce   sync.Once
 }
 
 func newRoutingSearcher(rules map[string]applicationRule, traceName string) (*routingSearcher, error) {
+	started := time.Now()
 	if err := winiphlpapi.LoadExtendedTable(); err != nil {
 		return nil, err
 	}
@@ -64,6 +66,7 @@ func newRoutingSearcher(rules map[string]applicationRule, traceName string) (*ro
 			continue
 		}
 		s.inherit = true
+		s.desktopRoot = s.findDesktopRoot(started)
 		if traceName != "" {
 			if err := s.startTrace(traceName); err != nil {
 				s.Close()
@@ -135,9 +138,52 @@ func (s *routingSearcher) pickRoute(node *processNode, systemDNS bool) string {
 		if node.parentKnown && node.parentID <= 4 {
 			return fallback
 		}
+		if node == s.desktopRoot && (node.parent == nil || node.parent.path == "") {
+			return fallback
+		}
 		node = node.parent
 	}
 	return uncertain
+}
+
+// Explorer at logon may outlive its launcher by hours. Recognize the actual
+// desktop shell as a root only when its launcher was already gone at startup
+// and its image could not be recovered. A known parent rule still applies.
+func (s *routingSearcher) findDesktopRoot(started time.Time) *processNode {
+	hwnd := windows.GetShellWindow()
+	if hwnd == 0 {
+		return nil
+	}
+	var pid uint32
+	if _, err := windows.GetWindowThreadProcessId(hwnd, &pid); err != nil {
+		return nil
+	}
+	dir, err := windows.GetSystemWindowsDirectory()
+	if err != nil {
+		return nil
+	}
+	shell := s.lookup(pid, 0)
+	if shell == nil || shell.path != normalizePath(filepath.Join(dir, "explorer.exe")) ||
+		!shell.born.Before(started) || !shell.parentKnown || shell.parentID <= 4 || shell.parentID == pid {
+		return nil
+	}
+	if parent := shell.parent; parent != nil {
+		if parent.path == "" && !parent.exited.IsZero() && parent.exited.Before(started) {
+			return shell
+		}
+		return nil
+	}
+	if current := s.nodes[shell.parentID]; current != nil && current.born.After(shell.born) {
+		return shell // The original launcher has already lost its PID.
+	}
+	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, shell.parentID)
+	if err == nil {
+		windows.CloseHandle(handle)
+	}
+	if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+		return shell // There is no longer a process with the launcher's PID.
+	}
+	return nil
 }
 
 func (s *routingSearcher) ruleFor(path string) (applicationRule, bool) {

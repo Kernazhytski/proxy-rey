@@ -49,6 +49,31 @@ func TestIncompleteAncestry(t *testing.T) {
 	}
 }
 
+func TestDesktopShellWithExitedLauncherUsesDefault(t *testing.T) {
+	shell := &processNode{path: `c:\windows\explorer.exe`, parentKnown: true, parentID: 10, parent: &processNode{}}
+	child := &processNode{path: `c:\apps\browser.exe`, parent: shell}
+	searcher := routingSearcher{inherit: true, desktopRoot: shell, defaultTag: directTag, rules: map[string]applicationRule{}}
+	if got := searcher.pickRoute(child, false); got != directTag {
+		t.Fatal("shell-launched browser:", got)
+	}
+	unrelatedShell := *shell
+	child.parent = &unrelatedShell
+	if got := searcher.pickRoute(child, false); got != blockTag {
+		t.Fatal("unverified Explorer process:", got)
+	}
+	child.parent = shell
+	searcher.rules[shell.path] = applicationRule{Policy: policy{Action: "proxy-a"}, Children: true}
+	if got := searcher.pickRoute(child, false); got != "proxy-a" {
+		t.Fatal("explicit shell rule:", got)
+	}
+	delete(searcher.rules, shell.path)
+	shell.parent.path = `c:\apps\known-launcher.exe`
+	searcher.rules[shell.parent.path] = applicationRule{Policy: policy{Action: blockTag}, Children: true}
+	if got := searcher.pickRoute(child, false); got != blockTag {
+		t.Fatal("recovered launcher rule:", got)
+	}
+}
+
 func TestPackageRulesSurviveVersionChange(t *testing.T) {
 	if windowsAppsRoot == "" {
 		t.Fatal("WindowsApps root not resolved")
